@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RolTech</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#090909;color:#F1F1F1;font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+header{border-bottom:3px solid #F5C518;padding-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+h1{margin:0;font-size:1.5rem}
+nav{display:flex;gap:8px;margin:16px 0}
+input,select,textarea,button{font:inherit;width:100%;padding:12px;margin-top:4px;border-radius:6px;border:1px solid #333;background:#141414;color:#fff}
+button{background:#F5C518;color:#090909;border:0;font-weight:600;cursor:pointer}
+button.alt{background:#202020;color:#fff}
+header button{width:auto}
+label{display:block;margin-top:12px}
+.item{background:#141414;border:1px solid #202020;border-radius:8px;padding:12px;margin-top:8px}
+canvas{display:block;margin:16px auto;max-width:100%}
+</style>
+</head>
+<body>
+<main id="app">Carregando…</main>
+<script>
+// PREENCHA com os dados do seu projeto (Project Settings > API). Use a chave anon, nunca a service_role.
+const SUPABASE_URL = 'https://ccywwxkslwdinjctpmzt.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_MaC3jhjZBS0lfzO2EOoxVg_HHaFeEYJ';
+
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const app = document.getElementById('app');
+const $ = s => app.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const head = extra => `<header><h1>RolTech</h1>${extra || ''}</header>`;
+
+const tabs = {
+  clients: {title:'Clientes', fields:[['name','Nome ou razão social'],['document','CPF/CNPJ'],['phone','Telefone'],['whatsapp','WhatsApp'],['email','E-mail'],['address','Endereço'],['notes','Observações']]},
+  locations: {title:'Locais', parent:['client_id','clients','Cliente'], fields:[['name','Nome do local'],['address','Endereço'],['description','Descrição'],['notes','Observações']]},
+  equipment: {title:'Equipamentos', parent:['location_id','locations','Local'], fields:[['name','Nome do equipamento'],['category','Categoria'],['type','Tipo'],['brand','Marca'],['model','Modelo'],['serial_number','Número de série'],['capacity','Capacidade'],['power','Potência'],['installed_on','Data de instalação','date'],['room','Ambiente'],['interval_days','Intervalo de manutenção (dias)','number'],['notes','Observações']]}
+};
+
+function fail(error) { if (error) alert('Erro: ' + error.message); return !!error; }
+
+async function list(key) {
+  const t = tabs[key];
+  const {data, error} = await db.from(key).select('*').order('name');
+  if (fail(error)) return;
+  app.innerHTML = head('<button class="alt" id="out">Sair</button>') +
+    `<nav>${Object.keys(tabs).map(k => `<button data-tab="${k}" class="${k === key ? '' : 'alt'}">${tabs[k].title}</button>`).join('')}</nav>
+    <button id="new">Cadastrar</button>
+    ${data.map((r, i) => `<div class="item"><strong>${esc(r.name)}</strong>
+      <button class="alt" data-edit="${i}">Editar</button>
+      ${key === 'equipment' ? `<button data-qr="${i}">Ver QR Code</button>` : ''}</div>`).join('') || '<p>Nada cadastrado ainda.</p>'}`;
+  $('#out').onclick = () => db.auth.signOut();
+  $('#new').onclick = () => form(key);
+  app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => list(b.dataset.tab));
+  app.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => form(key, data[b.dataset.edit]));
+  app.querySelectorAll('[data-qr]').forEach(b => b.onclick = () => showQR(data[b.dataset.qr]));
+}
+
+async function form(key, row = {}) {
+  const t = tabs[key];
+  let parent = '';
+  if (t.parent) {
+    const [col, table, label] = t.parent;
+    const {data, error} = await db.from(table).select('id,name').order('name');
+    if (fail(error)) return;
+    if (!data.length) return alert(`Cadastre primeiro em ${tabs[table].title}.`);
+    parent = `<label>${label}<select name="${col}">${data.map(o => `<option value="${o.id}" ${o.id === row[col] ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></label>`;
+  }
+  app.innerHTML = head() + `<form>${parent}${t.fields.map(([n, l, type], i) =>
+    `<label>${l}<input name="${n}" type="${type || 'text'}" value="${esc(row[n])}" ${i ? '' : 'required'} ${type === 'number' ? 'min="1"' : ''}></label>`).join('')}
+    <p><button>Salvar</button><button type="button" class="alt" id="back">Voltar</button></p></form>`;
+  $('#back').onclick = () => list(key);
+  $('form').onsubmit = async e => {
+    e.preventDefault();
+    const btn = $('form button'); btn.disabled = true;
+    const values = Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, v.trim() || null]));
+    const {error} = await (row.id ? db.from(key).update(values).eq('id', row.id) : db.from(key).insert(values));
+    if (fail(error)) btn.disabled = false; else list(key);
+  };
+}
+
+function showQR(eq) {
+  const url = `${location.origin}${location.pathname}#/e/${eq.qr_token}`;
+  app.innerHTML = head() + `<h2>${esc(eq.name)}</h2><canvas></canvas>
+    <button id="png">Baixar PNG</button><button class="alt" id="regen">Gerar novo QR (invalida o atual)</button><button class="alt" id="back">Voltar</button>`;
+  const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
+  const n = qr.getModuleCount(), s = 10, m = 4 * s, c = $('canvas'), x = c.getContext('2d');
+  c.width = c.height = n * s + 2 * m;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) x.fillRect(m + k * s, m + r * s, s, s);
+  $('#png').onclick = () => Object.assign(document.createElement('a'), {href: c.toDataURL(), download: `qr-${eq.name}.png`}).click();
+  $('#back').onclick = () => list('equipment');
+  $('#regen').onclick = async () => {
+    if (!confirm('A etiqueta já impressa vai parar de funcionar. Continuar?')) return;
+    const {data, error} = await db.from('equipment').update({qr_token: crypto.randomUUID().replaceAll('-', '')}).eq('id', eq.id).select().single();
+    if (!fail(error)) showQR(data);
+  };
+}
+
+async function publicPage(token) {
+  const {data, error} = await db.rpc('public_equipment', {token});
+  if (error || !data) return app.innerHTML = head() + '<p>Não foi possível abrir este equipamento. Confira a conexão ou fale com a RolTech.</p>';
+  app.innerHTML = head() + `<h2>${esc(data.name)}</h2><p>${esc(data.brand)} ${esc(data.model)}</p><h3>Histórico</h3>` +
+    (data.history.map(h => `<div class="item"><strong>${new Date(h.date).toLocaleDateString('pt-BR')}: ${esc(h.type)}</strong><p>${esc(h.procedures)}</p><small>Técnico: ${esc(h.technician)}</small></div>`).join('') || '<p>Nenhum serviço publicado ainda.</p>');
+}
+
+function login() {
+  app.innerHTML = head() + `<form><label>E-mail<input name="email" type="email" required></label>
+    <label>Senha<input name="password" type="password" required></label>
+    <p><button>Entrar</button><button type="button" class="alt" id="forgot">Esqueci a senha</button></p></form>`;
+  $('form').onsubmit = async e => {
+    e.preventDefault();
+    fail((await db.auth.signInWithPassword(Object.fromEntries(new FormData(e.target)))).error);
+  };
+  $('#forgot').onclick = async () => {
+    const email = $('[name=email]').value;
+    if (!email) return alert('Digite seu e-mail primeiro.');
+    const {error} = await db.auth.resetPasswordForEmail(email, {redirectTo: location.origin + location.pathname});
+    if (!fail(error)) alert('Enviamos o link para seu e-mail.');
+  };
+}
+
+async function start(session) {
+  if (!session) return login();
+  const {data, error} = await db.rpc('is_admin');
+  if (fail(error)) return;
+  if (!data) { alert('Esta conta não tem acesso.'); return db.auth.signOut(); }
+  list('equipment');
+}
+
+const token = location.hash.match(/^#\/e\/(\w+)/)?.[1];
+window.onhashchange = () => { if (location.hash.startsWith('#/e/')) location.reload(); };
+if (token) publicPage(token);
+else {
+  let user;
+  db.auth.onAuthStateChange((event, session) => setTimeout(async () => {
+    if (event === 'PASSWORD_RECOVERY') {
+      const password = prompt('Nova senha:');
+      if (password) fail((await db.auth.updateUser({password})).error);
+    }
+    const id = session?.user.id ?? null;
+    if (id !== user) { user = id; start(session); }
+  }));
+}
+</script>
+</body>
+</html>
